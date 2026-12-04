@@ -11,7 +11,7 @@ var (
 	configFileDir  string = ".gencli"
 	configFileName string = "config"
 	configFileType string = "yaml"
-	defaultModel   string = "gemini-2.5-pro"
+	defaultModel   string = "gemini-3.8-flash"
 )
 
 func SetDefaultConfig() {

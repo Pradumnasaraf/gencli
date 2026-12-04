@@ -40,7 +40,7 @@ func setModelConfig() {
 	CheckNilError(err)
 
 	// Map selected display name to model ID
-	modelID := defaultModels[3].ModelID // Default to Gemini 2.5 Pro
+	modelID := defaultModel
 	for _, m := range models {
 		if m.DisplayName == selected {
 			modelID = m.ModelID

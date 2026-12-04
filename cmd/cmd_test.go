@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genai"
 )
 
 // TestMain sets up the test environment before running any tests.
@@ -278,6 +280,7 @@ func TestImageCommand(t *testing.T) {
 		})
 	}
 }
+
 // TestModelCommand tests the 'model' subcommand which allows the user to change the current model.
 // It simulates user selection using the survey package and verifies that the configuration is updated.
 func TestModelCommand(t *testing.T) {
@@ -297,21 +300,21 @@ func TestModelCommand(t *testing.T) {
 
 	// Setup an in-memory configuration map for testing purposes.
 	testConfig := make(map[string]string)
-		GetConfigFunc = func(key string) string {
-			return testConfig[key]
-		}
-		UpdateConfigFunc = func(key, value string) {
-			testConfig[key] = value
-		}
+	GetConfigFunc = func(key string) string {
+		return testConfig[key]
+	}
+	UpdateConfigFunc = func(key, value string) {
+		testConfig[key] = value
+	}
 
-		// Mock models for testing - these should match the expected test cases.
-		testModels := []ModelInfo{
-			{DisplayName: "Gemini 2.0 Flash", ModelID: "gemini-2.0-flash"},
-			{DisplayName: "Gemini 2.5 Pro", ModelID: "gemini-2.5-pro"},
-		}
-		getModelsFunc = func(ctx context.Context) []ModelInfo {
-			return testModels
-		}
+	// Mock models for testing - these should match the expected test cases.
+	testModels := []ModelInfo{
+		{DisplayName: "Gemini 2.0 Flash", ModelID: "gemini-2.0-flash"},
+		{DisplayName: "Gemini 2.5 Pro", ModelID: "gemini-2.5-pro"},
+	}
+	getModelsFunc = func(ctx context.Context) []ModelInfo {
+		return testModels
+	}
 
 	// Define test cases for different model selections.
 	testCases := []struct {
@@ -335,8 +338,8 @@ func TestModelCommand(t *testing.T) {
 		{
 			name:            "invalid_selection_default",
 			mockSelection:   "Invalid Model",
-			expectedModel:   "gemini-2.5-pro", // Default model in case of an invalid selection.
-			expectedMessage: "Model updated to: gemini-2.5-pro",
+			expectedModel:   defaultModel, // Default model in case of an invalid selection.
+			expectedMessage: "Model updated to: " + defaultModel,
 		},
 	}
 
@@ -391,4 +394,53 @@ func TestErrorHandling(t *testing.T) {
 		// Check that the error message mentions "unknown command".
 		assert.Contains(t, err.Error(), "unknown command")
 	})
+}
+
+// TestFilterChatModels checks that API resource names are turned into model IDs and
+// that only Gemini chat models are kept.
+func TestFilterChatModels(t *testing.T) {
+	remote := []*genai.Model{
+		{Name: "models/gemini-3.8-flash", DisplayName: "Gemini 3.8 Flash", SupportedActions: []string{"generateContent", "countTokens"}},
+		{Name: "models/gemini-3.1-flash-image", DisplayName: "Gemini 3.1 Flash Image", SupportedActions: []string{"generateContent"}},
+		{Name: "models/gemini-embedding-001", DisplayName: "Gemini Embedding", SupportedActions: []string{"embedContent"}},
+		{Name: "models/imagen-4.0-generate-001", DisplayName: "Imagen 4", SupportedActions: []string{"predict"}},
+		{Name: "models/gemini-3.6-flash", SupportedActions: []string{"generateContent"}},
+		{Name: "models/gemini-3.8-flash", DisplayName: "Gemini 3.8 Flash", SupportedActions: []string{"generateContent"}},
+	}
+	got := filterChatModels(remote)
+	assert.Equal(t, []ModelInfo{
+		{DisplayName: "Gemini 3.8 Flash", ModelID: "gemini-3.8-flash"},
+		{DisplayName: "gemini-3.6-flash", ModelID: "gemini-3.6-flash"},
+	}, got)
+}
+
+// TestGetModelsFallback checks that the built-in list is used when the API cannot be used.
+func TestGetModelsFallback(t *testing.T) {
+	originalList := listModelsFunc
+	defer func() { listModelsFunc = originalList }()
+
+	t.Setenv("GOOGLE_API_KEY", "")
+	assert.Equal(t, defaultModels, getModels(context.Background()))
+
+	t.Setenv("GOOGLE_API_KEY", "test-key")
+	listModelsFunc = func(ctx context.Context, apiKey string) ([]*genai.Model, error) {
+		return nil, errors.New("network down")
+	}
+	assert.Equal(t, defaultModels, getModels(context.Background()))
+
+	listModelsFunc = func(ctx context.Context, apiKey string) ([]*genai.Model, error) {
+		return []*genai.Model{{Name: "models/gemini-3.8-flash", DisplayName: "Gemini 3.8 Flash", SupportedActions: []string{"generateContent"}}}, nil
+	}
+	assert.Equal(t, []ModelInfo{{DisplayName: "Gemini 3.8 Flash", ModelID: "gemini-3.8-flash"}}, getModels(context.Background()))
+}
+
+// TestDefaultModelIsOffered makes sure the default model is in the fallback list.
+func TestDefaultModelIsOffered(t *testing.T) {
+	found := false
+	for _, m := range defaultModels {
+		if m.ModelID == defaultModel {
+			found = true
+		}
+	}
+	assert.True(t, found, "defaultModel %q must be in defaultModels", defaultModel)
 }
